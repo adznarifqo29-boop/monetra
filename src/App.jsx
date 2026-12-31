@@ -32,6 +32,7 @@ const navItems = [
   { name: "Dompet", icon: Wallet },
   { name: "Transaksi", icon: ArrowLeftRight },
   { name: "Budget", icon: Wallet },
+  { name: "Tabungan", icon: CreditCard },
   { name: "Laporan", icon: ChartNoAxesCombined },
 ];
 
@@ -325,6 +326,21 @@ const [filterYear, setFilterYear] = useState("all");
   const [showNotifications, setShowNotifications] = useState(false);
 
   const [budgets, setBudgets] = useState([]);
+  // SAVINGS GOALS
+const [savingsGoals, setSavingsGoals] = useState([]);
+const [savingsDeposits, setSavingsDeposits] = useState([]);
+
+const [showSavingsForm, setShowSavingsForm] = useState(false);
+const [depositGoalId, setDepositGoalId] = useState("");
+const [depositAmount, setDepositAmount] = useState("");
+const [depositNote, setDepositNote] = useState("");
+const [savingGoalName, setSavingGoalName] = useState("");
+const [savingTargetAmount, setSavingTargetAmount] = useState("");
+const [savingPlannedAmount, setSavingPlannedAmount] = useState("");
+const [savingSchedule, setSavingSchedule] = useState("weekly");
+const [savingStartDate, setSavingStartDate] = useState(
+  new Date().toISOString().slice(0, 10)
+);
   const [budgetCategory, setBudgetCategory] = useState("Makanan & Minuman");
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetMonth, setBudgetMonth] = useState(new Date().getMonth() + 1);
@@ -386,6 +402,8 @@ const [filterYear, setFilterYear] = useState("all");
     if (!session?.user?.id) {
       setAccounts([]);
       setBudgets([]);
+      setSavingsGoals([]);
+setSavingsDeposits([]);
       setTransactions([]);
       setDataLoading(false);
       return;
@@ -450,17 +468,42 @@ const [filterYear, setFilterYear] = useState("all");
           .order("month", { ascending: false });
 
         if (budgetError) throw budgetError;
+        // MEMUAT TARGET TABUNGAN
+const {
+  data: savedSavingsGoals,
+  error: savingsGoalsError,
+} = await supabase
+  .from("savings_goals")
+  .select("*")
+  .eq("user_id", session.user.id)
+  .order("created_at", { ascending: false });
+
+if (savingsGoalsError) throw savingsGoalsError;
+
+// MEMUAT RIWAYAT SETORAN
+const {
+  data: savedSavingsDeposits,
+  error: savingsDepositsError,
+} = await supabase
+  .from("savings_deposits")
+  .select("*")
+  .eq("user_id", session.user.id)
+  .order("deposit_date", { ascending: false });
+
+if (savingsDepositsError) throw savingsDepositsError;
 
         const formattedTransactions = formatTransactions(
           savedTransactions,
           formattedAccounts
         );
 
-        if (!cancelled) {
-          setAccounts(formattedAccounts);
-          setTransactions(formattedTransactions);
-          setBudgets(savedBudgets || []);
-        }
+    if (!cancelled) {
+  setAccounts(formattedAccounts);
+  setTransactions(formattedTransactions);
+  setBudgets(savedBudgets || []);
+  setSavingsGoals(savedSavingsGoals || []);
+  setSavingsDeposits(savedSavingsDeposits || []);
+}
       } catch (error) {
         console.error("Gagal memuat data:", error);
 
@@ -715,6 +758,119 @@ const filteredTransactions = transactions.filter((t) => {
     }
   }
 
+  // SIMPAN TARGET TABUNGAN
+async function saveSavingsGoal(e) {
+  e.preventDefault();
+
+  if (saving) return;
+
+  const targetAmount = Number(savingTargetAmount);
+  const plannedAmount = Number(savingPlannedAmount);
+
+  if (!savingGoalName.trim() || targetAmount <= 0 || plannedAmount <= 0) {
+    alert("Lengkapi nama dan nominal tabungan dengan benar.");
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    const { data, error } = await supabase
+      .from("savings_goals")
+      .insert({
+        user_id: session.user.id,
+        name: savingGoalName.trim(),
+        target_amount: targetAmount,
+        planned_amount: plannedAmount,
+        schedule_type: savingSchedule,
+        start_date: savingStartDate,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    setSavingsGoals((current) => [data, ...current]);
+
+    setSavingGoalName("");
+    setSavingTargetAmount("");
+    setSavingPlannedAmount("");
+    setSavingSchedule("weekly");
+    setShowSavingsForm(false);
+
+    alert("Target tabungan berhasil dibuat!");
+  } catch (error) {
+    console.error(error);
+    alert("Gagal membuat target: " + error.message);
+  } finally {
+    setSaving(false);
+  }
+}
+// TAMBAH SETORAN TABUNGAN
+async function addSavingsDeposit(goalId, amount, note = "") {
+  const depositAmount = Number(amount);
+
+  if (!depositAmount || depositAmount <= 0) {
+    alert("Masukkan nominal setoran yang valid.");
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    const { data, error } = await supabase
+      .from("savings_deposits")
+      .insert({
+        goal_id: goalId,
+        user_id: session.user.id,
+        amount: depositAmount,
+        note: note.trim() || null,
+        deposit_date: new Date().toISOString().slice(0, 10),
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    setSavingsDeposits((current) => [data, ...current]);
+
+    alert("Setoran berhasil ditambahkan!");
+  } catch (error) {
+    console.error(error);
+    alert("Gagal menambahkan setoran: " + error.message);
+  } finally {
+    setSaving(false);
+  }
+}
+// HAPUS TARGET TABUNGAN
+async function deleteSavingsGoal(goal) {
+  if (!window.confirm(`Hapus target "${goal.name}" beserta riwayat setorannya?`)) {
+    return;
+  }
+
+  try {
+    const { error } = await supabase
+      .from("savings_goals")
+      .delete()
+      .eq("id", goal.id)
+      .eq("user_id", session.user.id);
+
+    if (error) throw error;
+
+    setSavingsGoals((current) =>
+      current.filter((item) => item.id !== goal.id)
+    );
+
+    setSavingsDeposits((current) =>
+      current.filter((item) => item.goal_id !== goal.id)
+    );
+
+    alert("Target tabungan berhasil dihapus!");
+  } catch (error) {
+    console.error(error);
+    alert("Gagal menghapus target: " + error.message);
+  }
+}
   // HAPUS BUDGET
   async function deleteBudget(budget) {
     if (!window.confirm(`Hapus budget ${budget.category}?`)) return;
@@ -1747,6 +1903,307 @@ const filteredTransactions = transactions.filter((t) => {
             </div>
           </section>
         )}
+
+{/* HALAMAN TABUNGAN */}
+{active === "Tabungan" && (
+  <section className="section-block">
+    <div className="section-heading">
+      <div>
+        <h2>Target Tabungan</h2>
+        <p>Wujudkan tujuan finansialmu satu per satu.</p>
+      </div>
+
+      <button
+        className="primary-btn"
+        onClick={() => setShowSavingsForm(!showSavingsForm)}
+      >
+        <Plus size={18} />
+        Tambah Target
+      </button>
+    </div>
+
+    {/* FORM TARGET */}
+    {showSavingsForm && (
+      <form
+        onSubmit={saveSavingsGoal}
+        className="transaction-card"
+        style={{ padding: 20, marginBottom: 20 }}
+      >
+        <h3>Buat Target Baru</h3>
+
+        <label>Nama Target</label>
+        <input
+          value={savingGoalName}
+          onChange={(e) => setSavingGoalName(e.target.value)}
+          placeholder="Contoh: Beli Laptop"
+          required
+        />
+
+        <label>Nominal Target</label>
+        <input
+          type="number"
+          min="1"
+          value={savingTargetAmount}
+          onChange={(e) => setSavingTargetAmount(e.target.value)}
+          placeholder="Contoh: 5000000"
+          required
+        />
+
+        <label>Rencana Setoran</label>
+        <input
+          type="number"
+          min="1"
+          value={savingPlannedAmount}
+          onChange={(e) => setSavingPlannedAmount(e.target.value)}
+          placeholder="Nominal setoran"
+          required
+        />
+
+        <label>Frekuensi</label>
+        <select
+          value={savingSchedule}
+          onChange={(e) => setSavingSchedule(e.target.value)}
+        >
+          <option value="daily">Harian</option>
+          <option value="weekly">Mingguan</option>
+          <option value="monthly">Bulanan</option>
+        </select>
+
+        <label>Tanggal Mulai</label>
+        <input
+          type="date"
+          value={savingStartDate}
+          onChange={(e) => setSavingStartDate(e.target.value)}
+          required
+        />
+
+      
+
+        <button type="submit" disabled={saving}>
+          {saving ? "Menyimpan..." : "Simpan Target"}
+        </button>
+      </form>
+    )}
+
+    {/* DAFTAR TARGET */}
+    <div className="transaction-card" style={{ padding: 20 }}>
+      {savingsGoals.length === 0 ? (
+        <p>Belum ada target tabungan. Yuk, buat target pertamamu!</p>
+      ) : (
+        savingsGoals.map((goal) => {
+          const totalSaved = savingsDeposits
+            .filter((deposit) => deposit.goal_id === goal.id)
+            .reduce((sum, deposit) => sum + Number(deposit.amount), 0);
+
+          const target = Number(goal.target_amount);
+          const remaining = Math.max(0, target - totalSaved);
+          const percent = Math.min((totalSaved / target) * 100, 100);
+          const remainingAmount = Math.max(0, target - totalSaved);
+
+// Rencana setoran per hari
+const dailyPlan =
+  goal.schedule_type === "daily"
+    ? Number(goal.planned_amount)
+    : goal.schedule_type === "weekly"
+    ? Number(goal.planned_amount) / 7
+    : Number(goal.planned_amount) / 30.4375;
+
+// Gunakan rata-rata setoran aktual jika riwayat sudah cukup
+const goalDeposits = savingsDeposits.filter(
+  (deposit) => deposit.goal_id === goal.id
+);
+
+const sortedDeposits = [...goalDeposits].sort(
+  (a, b) => new Date(a.deposit_date) - new Date(b.deposit_date)
+);
+
+let dailyAverage = dailyPlan;
+
+if (sortedDeposits.length >= 2) {
+  const firstDate = new Date(
+    sortedDeposits[0].deposit_date + "T00:00:00"
+  );
+
+  const lastDate = new Date(
+    sortedDeposits[sortedDeposits.length - 1].deposit_date + "T00:00:00"
+  );
+
+  const days = Math.round(
+    (lastDate - firstDate) / 86400000
+  );
+
+  if (days >= 7) {
+    const actualTotal = sortedDeposits.reduce(
+      (sum, deposit) => sum + Number(deposit.amount),
+      0
+    );
+
+    dailyAverage = actualTotal / days;
+  }
+}
+
+// Hitung estimasi tanggal tercapai
+const estimatedDays =
+  dailyAverage > 0
+    ? Math.ceil(remainingAmount / dailyAverage)
+    : null;
+
+const estimatedDate = estimatedDays !== null
+  ? new Date(Date.now() + estimatedDays * 86400000)
+  : null;
+
+          return (
+            <div
+              key={goal.id}
+              style={{
+                padding: 18,
+                marginBottom: 16,
+                border: "1px solid #333",
+                borderRadius: 14,
+              }}
+            >
+              <div style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 10,
+              }}>
+                <h3>{goal.name}</h3>
+
+                <button
+                  type="button"
+                  onClick={() => deleteSavingsGoal(goal)}
+                >
+                  <Trash2 size={17} />
+                </button>
+              </div>
+
+              <h2>{rupiah(totalSaved)}</h2>
+              <p>Target: {rupiah(target)}</p>
+              <p>Sisa: {rupiah(remaining)}</p>
+
+              <div style={{
+                height: 9,
+                background: "#333",
+                borderRadius: 20,
+                overflow: "hidden",
+                margin: "14px 0",
+              }}>
+                <div style={{
+                  width: `${percent}%`,
+                  height: "100%",
+                  background: "#8557ff",
+                  borderRadius: 20,
+                }} />
+              </div>
+
+              <p>{percent.toFixed(1)}% tercapai</p>
+              {totalSaved >= target ? (
+  <p style={{ color: "#4ade80" }}>
+    🎉 Target berhasil tercapai!
+  </p>
+) : (
+  <p>
+    Estimasi tercapai:{" "}
+    <strong>
+      {estimatedDate
+        ? estimatedDate.toLocaleDateString("id-ID", {
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })
+        : "Belum bisa dihitung"}
+    </strong>
+  </p>
+)}
+
+              {totalSaved >= target ? (
+                <p>🎉 Target berhasil tercapai!</p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDepositGoalId(goal.id);
+                    setDepositAmount("");
+                    setDepositNote("");
+                  }}
+                >
+                  <Plus size={16} /> Tambah Setoran
+                </button>
+              )}
+
+              {/* FORM SETORAN */}
+              {depositGoalId === goal.id && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addSavingsDeposit(
+                      goal.id,
+                      depositAmount,
+                      depositNote
+                    );
+                    setDepositAmount("");
+                    setDepositNote("");
+                    setDepositGoalId("");
+                  }}
+                  style={{ marginTop: 15 }}
+                >
+                  <label>Nominal Setoran</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    placeholder="Masukkan nominal"
+                  />
+
+                  <label>Catatan (Opsional)</label>
+                  <input
+                    value={depositNote}
+                    onChange={(e) => setDepositNote(e.target.value)}
+                    placeholder="Contoh: Uang saku"
+                  />
+
+                  <button type="submit" disabled={saving}>
+                    Simpan Setoran
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDepositGoalId("")}
+                  >
+                    Batal
+                  </button>
+                </form>
+              )}
+
+              {/* RIWAYAT SETORAN */}
+              <details style={{ marginTop: 15 }}>
+                <summary>Riwayat Setoran</summary>
+
+                {savingsDeposits
+                  .filter((deposit) => deposit.goal_id === goal.id)
+                  .map((deposit) => (
+                    <div
+                      key={deposit.id}
+                      style={{
+                        padding: 10,
+                        borderBottom: "1px solid #333",
+                      }}
+                    >
+                      <strong>{rupiah(Number(deposit.amount))}</strong>
+                      <p>{deposit.deposit_date}</p>
+                      {deposit.note && <p>{deposit.note}</p>}
+                    </div>
+                  ))}
+              </details>
+            </div>
+          );
+        })
+      )}
+    </div>
+  </section>
+)}
 
         {/* TRANSAKSI */}
         {active === "Transaksi" && (
